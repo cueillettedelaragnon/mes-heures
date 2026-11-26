@@ -45,6 +45,7 @@
   .chip.on { border-color: var(--green); background: var(--green); color: #fff; font-weight: 700; }
   .tile { min-height: 52px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-size: 15px; font-weight: 600; padding: 6px 12px; text-align: left; line-height: 1.2; }
   .tile.on { border-color: var(--green); background: var(--green); color: #fff; font-weight: 700; }
+  .prod.on { border-color: var(--green); background: var(--green-l); box-shadow: inset 0 0 0 1px var(--green); }
   .prod { min-height: 82px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; line-height: 1.15; text-align: center; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--soft); border-radius: 14px; padding: 4px; }
   .seg button { height: 48px; border: 0; border-radius: 11px; background: transparent; font-size: 16px; font-weight: 600; }
@@ -318,16 +319,24 @@ function newAdd(keepPole) {
   var poles = polesDispo();
   var pole = keepPole || (poles.some(function (p) { return p.nom === S.me.poleDefaut; }) ? S.me.poleDefaut : (poles[0] ? poles[0].nom : ''));
   var reste = Math.max(0, dayTotal(S.day) - sumLines(S.day));
-  S.add = { pole: pole, produit: null, famille: null, op: null, dest: null, precision: '', tracteur: false, h: reste > 0 ? Math.min(reste, Math.max(0.5, reste)) : 0.5 };
+  S.add = { pole: pole, produits: [], parts: {}, prodOk: false, famille: null, op: null, dest: null, precision: '', tracteur: false, h: reste > 0 ? Math.min(reste, Math.max(0.5, reste)) : 0.5 };
 }
-function opsFor(pole, produit) {
-  return S.params.ops.filter(function (o) { return o.pole === pole && !(produit === 'Sans produit' && o.produit === 'obligatoire'); });
+function opsFor(pole) {
+  return S.params.ops.filter(function (o) { return o.pole === pole; });
 }
+/* Produits : seulement pour un pôle « produit » et une opération qui en demande (obligatoire ou facultatif) */
+function veutProduit() { var a = S.add, p = poleObj(a.pole), o = curOp(); return !!(p && p.mode === 'produit' && o && o.produit !== 'non'); }
+function totParts() { var a = S.add; return a.produits.reduce(function (t, n) { return t + (a.parts[n] || 0); }, 0); }
+function partsEgales() {
+  var a = S.add, n = a.produits.length, base = n ? Math.floor(100 / n / 5) * 5 : 0;
+  a.parts = {}; a.produits.forEach(function (x, i) { a.parts[x] = i === n - 1 ? 100 - base * (n - 1) : base; });
+}
+function produitsOk() { var a = S.add; return !veutProduit() || (a.prodOk && a.produits.length && (a.produits.length === 1 || totParts() === 100)); }
 function addReady() {
   var a = S.add, p = poleObj(a.pole); if (!p) return false;
   if (p.mode === 'simple') return a.h > 0;
-  if (p.mode === 'produit' && !a.produit) return false;
   if (!a.op) return false;
+  if (!produitsOk()) return false;
   var o = curOp(); if (o && o.dest && !a.dest) return false;
   return a.h > 0;
 }
@@ -335,22 +344,26 @@ function curOp() { var a = S.add; return S.params.ops.filter(function (o) { retu
 function addLabel() {
   var a = S.add, p = poleObj(a.pole);
   if (!p) return 'Choisissez un pôle';
-  if (p.mode === 'produit' && !a.produit) return 'Choisissez le produit';
   if (p.mode !== 'simple' && !a.op) return 'Choisissez l’opération';
+  if (veutProduit() && !(a.prodOk && a.produits.length)) return 'Choisissez le ou les produits';
+  if (veutProduit() && a.produits.length > 1 && totParts() !== 100) return 'Les parts doivent faire 100 %';
   var o = curOp(); if (o && o.dest && !a.dest) return 'Choisissez pour qui';
   return 'Ajouter ' + fmtH(a.h);
 }
+function produitsDe(l) { return (l.produits && l.produits.length) ? l.produits : (l.produit ? [{ nom: l.produit, pct: 100 }] : []); }
 function lineTitle(l) {
   var p = poleObj(l.pole);
   if (p && p.mode === 'simple') return l.pole + (l.precision ? ' · ' + l.precision : '');
-  return (l.produit && l.produit !== 'Sans produit' ? l.produit + ' · ' : '') + l.op + (l.dest ? ' → ' + l.dest : '') + (l.precision ? ' (' + l.precision + ')' : '');
+  var ps = produitsDe(l).filter(function (x) { return x.nom !== 'Sans produit'; });
+  var pr = ps.length > 1 ? ' · ' + ps.map(function (x) { return x.nom + ' ' + x.pct + ' %'; }).join(' + ') : (ps.length ? ' · ' + ps[0].nom : '');
+  return l.op + pr + (l.dest ? ' → ' + l.dest : '') + (l.precision ? ' (' + l.precision + ')' : '');
 }
 
 /* ===================== Envoi ===================== */
 function payload() {
   var d = S.day;
   return { date: d.date, statut: d.statut, absH: d.absH || d.abs || '', md: d.md || '', mf: d.mf || '', ad: d.ad || '', af: d.af || '', commentaire: d.commentaire || '',
-    lignes: d.statut === 'Travail' ? d.lignes.map(function (l) { return { pole: l.pole, famille: l.famille || '', produit: l.produit || '', op: l.op || '', dest: l.dest || '', precision: l.precision || '', h: l.h, tracteur: !!l.tracteur }; }) : [] };
+    lignes: d.statut === 'Travail' ? d.lignes.map(function (l) { var ps = produitsDe(l); return { pole: l.pole, famille: l.famille || '', produit: ps.length ? ps[0].nom : '', produits: ps, op: l.op || '', dest: l.dest || '', precision: l.precision || '', h: l.h, tracteur: !!l.tracteur }; }) : [] };
 }
 function send() {
   var day = payload();
@@ -375,7 +388,7 @@ function goSemaineLocal() { S.view = 'semaine'; S.loading = false; render(); }
 /* ===================== Écrans ===================== */
 function nav(cur) {
   var b = [['jour', 'Ma journée', I.clock], ['semaine', 'Ma semaine', I.cal]];
-  if (S.me.manager) b.push(['equipe', 'Équipe', I.team]);
+  b.push(['equipe', 'Équipe', I.team]);
   b.push(['compte', S.me.gereProduits ? 'Plus' : 'Compte', I.more]);
   return '<nav class="bottom">' + b.map(function (x) {
     return '<button data-a="nav" data-v="' + x[0] + '" class="' + (cur === x[0] ? 'on' : '') + '">' + x[2] + x[1] + '</button>';
@@ -493,41 +506,61 @@ function addCard(reste) {
   if (poles.length > 1) h += '<div class="wrapchips">' + poles.map(function (x) { return '<button class="chip' + (x.nom === a.pole ? ' on' : '') + '" data-a="pole" data-v="' + esc(x.nom) + '">' + esc(x.nom) + '</button>'; }).join('') + '</div>';
   if (!p) return h + '</div>';
   var step = 1;
-  if (p.mode === 'produit') {
-    if (!a.produit) {
-      var seasons = [['A', 'Automne'], ['H', 'Hiver'], ['P', 'Printemps'], ['E', 'Été'], ['*', 'Toutes']];
-      var types = ['Tous', 'Légume', 'Fruit', 'Fleur'];
-      var prods = S.params.produits.filter(function (x) { return x.actif && (S.filt.season === '*' || x.saisons.indexOf(S.filt.season) >= 0) && (S.filt.type === 'Tous' || x.type === S.filt.type); });
-      h += '<span class="lab">' + (step++) + ' · Produit</span>' +
-        '<div class="wrapchips">' + seasons.map(function (s) { return '<button class="chip' + (S.filt.season === s[0] ? ' on' : '') + '" data-a="season" data-v="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>' +
-        '<div class="wrapchips">' + types.map(function (t) { return '<button class="chip' + (S.filt.type === t ? ' on' : '') + '" data-a="ptype" data-v="' + t + '">' + (t === 'Tous' ? t : t + 's') + '</button>'; }).join('') + '</div>' +
-        '<div class="g3">' + prods.map(function (x) { return '<button class="prod" data-a="produit" data-v="' + esc(x.nom) + '">' + picto(x.picto, x.couleur) + esc(x.nom) + '</button>'; }).join('') +
-        S.params.speciaux.map(function (x) { return '<button class="prod" data-a="produit" data-v="' + esc(x) + '">' + picto(SPECIAL_PICTO[x]) + esc(x) + '</button>'; }).join('') + '</div>';
-    } else {
-      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">Produit</div><b>' + esc(a.produit) + '</b></div><button data-a="resetProd">Changer</button></div>';
-      step++;
-    }
-  }
-  var showOps = p.mode !== 'simple' && (p.mode !== 'produit' || a.produit);
-  if (showOps) {
+  // 1. L'intervention
+  if (p.mode !== 'simple') {
     if (!a.op) {
-      var ops = opsFor(a.pole, a.produit), fams = [];
+      var ops = opsFor(a.pole), fams = [];
       ops.forEach(function (o) { if (fams.indexOf(o.famille) < 0) fams.push(o.famille); });
-      h += '<span class="lab">' + (step++) + ' · Opération</span>' + fams.map(function (f) {
+      h += '<span class="lab">' + (step++) + ' · Intervention</span>' + fams.map(function (f) {
         return '<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:14px;font-weight:700">' + esc(f) + '</span><div class="g2">' +
           ops.filter(function (o) { return o.famille === f; }).map(function (o) { return '<button class="tile" data-a="op" data-v="' + esc(o.famille + '||' + o.op) + '">' + esc(o.op) + '</button>'; }).join('') + '</div></div>';
       }).join('');
     } else {
-      var o = curOp();
-      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">' + esc(a.famille) + '</div><b>' + esc(a.op + (a.dest ? ' → ' + a.dest : '')) + '</b></div><button data-a="resetOp">Changer</button></div>';
+      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">' + esc(a.famille) + '</div><b>' + esc(a.op) + '</b></div><button data-a="resetOp">Changer</button></div>';
       step++;
-      if (o && o.dest && !a.dest) {
-        h += '<span class="lab">' + (step++) + ' · Pour qui ?</span><div class="g3">' + S.params.dests.map(function (x) { return '<button class="tile" data-a="dest" data-v="' + esc(x) + '" style="text-align:center;min-height:56px">' + esc(x) + '</button>'; }).join('') + '</div>';
+    }
+  }
+  // 2. Le ou les produits, puis la part de chacun
+  if (a.op && veutProduit()) {
+    var o = curOp(), oblig = o.produit === 'obligatoire';
+    if (!a.prodOk) {
+      var seasons = [['A', 'Automne'], ['H', 'Hiver'], ['P', 'Printemps'], ['E', 'Été'], ['*', 'Toutes']];
+      var types = ['Tous', 'Légume', 'Fruit', 'Fleur'];
+      var prods = S.params.produits.filter(function (x) { return x.actif && (S.filt.season === '*' || x.saisons.indexOf(S.filt.season) >= 0) && (S.filt.type === 'Tous' || x.type === S.filt.type); });
+      var spe = S.params.speciaux.filter(function (x) { return !(oblig && x === 'Sans produit'); });
+      var bt = function (nom, pic) { var on = a.produits.indexOf(nom) >= 0; return '<button class="prod' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-a="produit" data-v="' + esc(nom) + '">' + pic + esc(nom) + '</button>'; };
+      h += '<span class="lab">' + (step++) + ' · Produit' + (oblig ? '' : ' (facultatif)') + ' — un ou plusieurs</span>' +
+        '<div class="wrapchips">' + seasons.map(function (s) { return '<button class="chip' + (S.filt.season === s[0] ? ' on' : '') + '" data-a="season" data-v="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>' +
+        '<div class="wrapchips">' + types.map(function (t) { return '<button class="chip' + (S.filt.type === t ? ' on' : '') + '" data-a="ptype" data-v="' + t + '">' + (t === 'Tous' ? t : t + 's') + '</button>'; }).join('') + '</div>' +
+        '<div class="g3">' + prods.map(function (x) { return bt(x.nom, picto(x.picto, x.couleur)); }).join('') +
+        spe.map(function (x) { return bt(x, picto(SPECIAL_PICTO[x])); }).join('') + '</div>';
+      h += '<button class="btn2" data-a="prodOk"' + (a.produits.length ? '' : ' disabled') + '>' +
+        (a.produits.length ? 'Continuer avec ' + esc(a.produits.join(' + ')) : 'Touchez un ou plusieurs produits') + '</button>';
+    } else {
+      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">Produit' + (a.produits.length > 1 ? 's' : '') + '</div><b>' + esc(a.produits.join(' + ')) + '</b></div><button data-a="resetProd">Changer</button></div>';
+      step++;
+      if (a.produits.length > 1) {
+        var t = totParts();
+        h += '<span class="lab">' + (step++) + ' · Part du temps par produit</span><div style="display:flex;flex-direction:column;gap:8px">' + a.produits.map(function (n) {
+          var v = a.parts[n] || 0;
+          return '<div class="row between" style="gap:8px"><b style="font-size:15px">' + esc(n) + '</b><div class="row" style="gap:6px">' +
+            '<button class="btn3" aria-label="Moins 5 % pour ' + esc(n) + '" data-a="part" data-v="' + esc(n + '||-5') + '"' + (v <= 5 ? ' disabled' : '') + '>− 5</button>' +
+            '<span style="min-width:96px;text-align:center;font-weight:800;font-size:17px">' + v + ' %<br><span class="sub" style="font-size:12px;font-weight:600">' + fmtH(a.h * v / 100) + '</span></span>' +
+            '<button class="btn3" aria-label="Plus 5 % pour ' + esc(n) + '" data-a="part" data-v="' + esc(n + '||5') + '"' + (v >= 100 - 5 * (a.produits.length - 1) ? ' disabled' : '') + '>+ 5</button></div></div>';
+        }).join('') + '</div>' + (t !== 100 ? '<div class="note warn">Total : ' + t + ' % — il faut 100 %</div>' : '');
       }
     }
   }
-  var needPrec = p.mode === 'simple' || a.op === 'Autre' || a.produit === 'Autres' || (a.op && curOp() && curOp().prec);
-  if (needPrec) h += '<label class="field">' + (a.produit === 'Autres' ? 'Quel produit ?' : 'Précisez' + (p.mode === 'simple' ? ' (facultatif)' : '')) + '<input data-t="precision" value="' + esc(a.precision) + '" placeholder="' + (p.mode === 'simple' ? 'ex. Fête de la pomme' : 'quelques mots') + '"></label>';
+  if (a.op && produitsOk()) {
+    var oc = curOp();
+    if (oc && oc.dest) {
+      if (!a.dest) h += '<span class="lab">' + (step++) + ' · Pour qui ?</span><div class="g3">' + S.params.dests.map(function (x) { return '<button class="tile" data-a="dest" data-v="' + esc(x) + '" style="text-align:center;min-height:56px">' + esc(x) + '</button>'; }).join('') + '</div>';
+      else h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">Pour qui</div><b>' + esc(a.dest) + '</b></div><button data-a="resetDest">Changer</button></div>';
+    }
+  }
+  var autres = a.produits.indexOf('Autres') >= 0;
+  var needPrec = p.mode === 'simple' || a.op === 'Autre' || autres || (a.op && curOp() && curOp().prec);
+  if (needPrec) h += '<label class="field">' + (autres ? 'Quel produit ?' : 'Précisez' + (p.mode === 'simple' ? ' (facultatif)' : '')) + '<input data-t="precision" value="' + esc(a.precision) + '" placeholder="' + (p.mode === 'simple' ? 'ex. Fête de la pomme' : 'quelques mots') + '"></label>';
   if (a.pole === 'Production') h += '<button class="switch" data-a="tracteur" aria-pressed="' + a.tracteur + '">Au tracteur<span class="track' + (a.tracteur ? ' on' : '') + '"><span class="knob"></span></span></button>';
   h += '<span class="lab">Durée</span><div class="stepper"><button aria-label="Moins 30 minutes" data-a="dur" data-v="-0.5">' + I.minus + '</button><span>' + fmtH(a.h) + '</span><button aria-label="Plus 30 minutes" data-a="dur" data-v="0.5">' + I.plus + '</button></div>' +
     '<div class="row"><button class="btn3 grow" data-a="dur" data-v="-0.25">− 15 min</button><button class="btn3 grow" data-a="durAll">Tout le reste (' + fmtH(reste) + ')</button><button class="btn3 grow" data-a="dur" data-v="0.25">+ 15 min</button></div>';
@@ -557,7 +590,7 @@ function vMois() {
   h += '<div class="g2"><div class="card" style="gap:2px"><span class="sub" style="font-size:13px">Travaillé</span><span style="font-size:26px;font-weight:800">' + fmtH(M.trav) + '</span><span class="sub" style="font-size:13px">' + M.jours + ' jour(s)</span></div>' +
     '<div class="card" style="gap:2px"><span class="sub" style="font-size:13px">Absences</span><span style="font-size:26px;font-weight:800">' + fmtH(M.abs) + '</span>' + (M.cpPris ? '<span class="sub" style="font-size:13px">dont ' + String(M.cpPris).replace('.', ',') + ' j de CP</span>' : '') + '</div></div>';
   if (M.soldes) h += '<div class="card" style="gap:6px"><span class="lab">' + (M.soldes.clos ? 'Soldes en fin de mois' : 'Mes soldes (estimation à ce jour)') + '</span>' + soldesHtml(M.soldes) + '</div>';
-  else if (!M.tesa) h += '<div class="note info">Soldes disponibles une fois le registre du mois édité.</div>';
+  else if (!M.tesa) h += '<div class="note info">Vos soldes d’heures et de congés s’affichent ici une fois le mois clôturé.</div>';
   h += '<div class="card" style="gap:0;padding:0"><span class="lab" style="padding:14px 14px 6px">Semaines</span>' + M.semaines.map(function (x) {
     var tag = x.ws > M.today ? '<span class="tag g">À venir</span>' : x.statut === 'validée' ? '<span class="tag">Validée</span>' : x.statut === 'vide' ? '<span class="tag g">Rien saisi</span>' : '<span class="tag b">À valider</span>';
     return '<button data-a="wk" data-v="' + x.ws + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;border-top:1px solid var(--line);background:transparent;font:inherit;text-align:left">' +
@@ -614,12 +647,12 @@ function vEquipe() {
   var h = '<div class="wrap">';
   if (S.loading || !S.team) { if (!S.team && !S.loading) goEquipe(); return h + '<div class="spin">Chargement…</div></div>' + nav('equipe'); }
   var t = S.team;
-  h += '<div><span class="tag p">' + (S.me.direction ? 'Direction' : 'Responsable') + '</span><h1 style="margin-top:6px">Contrôle des heures</h1><div class="sub">' + weekLabel(t.ws) + '</div></div>';
+  h += '<div>' + (S.me.manager ? '<span class="tag p">' + (S.me.direction ? 'Direction' : 'Responsable') + '</span>' : '') + '<h1 style="margin-top:6px">' + (S.me.manager ? 'Contrôle des heures' : 'L’équipe') + '</h1><div class="sub">' + weekLabel(t.ws) + '</div></div>';
   h += lienNotes('', t.ws);
   h += weekNav('team', t.ws);
   var nbAl = 0; t.membres.forEach(function (m) { nbAl += m.alertes.length; });
   if (nbAl) h += '<div class="note bad">' + nbAl + ' alerte(s) cette semaine</div>';
-  if (!t.membres.length) h += '<div class="note info">Personne à valider pour vous.</div>';
+  if (!t.membres.length && S.me.manager) h += '<div class="note info">Personne à valider pour vous.</div>';
   h += '<div style="display:flex;flex-direction:column;gap:8px">' + t.membres.map(function (m) {
     var st = m.statut === 'validée' ? '<span class="tag">Validée</span>' : m.statut === 'incomplète' ? '<span class="tag o">Incomplète</span>' : m.statut === 'en cours' ? '<span class="tag g">En cours</span>' : m.statut === 'vide' ? '<span class="tag g">Rien saisi</span>' : '<span class="tag b">À valider</span>';
     return '<button class="card" data-a="member" data-v="' + esc(m.emp.id) + '" style="text-align:left;border-width:2px;border-color:' + (m.alertes.some(function (a) { return a.niveau === 'alerte'; }) ? '#E9A792' : 'var(--line)') + '">' +
@@ -719,9 +752,11 @@ function vMembre() {
       if (j.commentaire) h += '<div class="sub" style="font-size:14px">« ' + esc(j.commentaire) + ' »</div>';
     }
     if (j && j.enregistrePar && j.enregistrePar !== w.emp.id) h += '<div class="sub" style="font-size:13px">Dernière modification par ' + esc(j.enregistrePar) + '</div>';
-    h += '<button class="btn3" data-a="corriger" data-v="' + x.date + '" style="align-self:flex-start">' + (j ? 'Corriger' : 'Saisir pour ' + esc(w.emp.nom.split(' ')[0])) + '</button></div>';
+    if (w.gere) h += '<button class="btn3" data-a="corriger" data-v="' + x.date + '" style="align-self:flex-start">' + (j ? 'Corriger' : 'Saisir pour ' + esc(w.emp.nom.split(' ')[0])) + '</button>';
+    h += '</div>';
   });
   h += breakdown(w.byOp, 'Répartition de la semaine');
+  if (!w.gere) return h + '</div>' + nav('equipe');
   var canVal = w.days.some(function (x) { return x.jour && x.jour.validation.indexOf('Validée') !== 0; });
   h += '<button class="btn" data-a="validate"' + (canVal ? '' : ' disabled') + '>' + (canVal ? 'Valider la semaine' : (w.statut === 'vide' ? 'Rien à valider' : 'Semaine validée')) + '</button>';
   h += '<p class="sub" style="font-size:14px">Une semaine validée est verrouillée. Toute correction ultérieure est tracée (qui, quand, pourquoi).</p>';
@@ -795,18 +830,35 @@ var A = {
   pole: function (v) { newAdd(v); render(); },
   season: function (v) { S.filt.season = v; render(); },
   ptype: function (v) { S.filt.type = v; render(); },
-  produit: function (v) { S.add.produit = v; S.add.op = null; S.add.famille = null; S.add.dest = null; render(); },
-  resetProd: function () { S.add.produit = null; S.add.op = null; S.add.famille = null; S.add.dest = null; render(); },
-  op: function (v) { var p = v.split('||'); S.add.famille = p[0]; S.add.op = p[1]; S.add.dest = null; render(); },
-  resetOp: function () { S.add.op = null; S.add.famille = null; S.add.dest = null; render(); },
+  produit: function (v) {
+    var a = S.add, i = a.produits.indexOf(v);
+    if (i >= 0) a.produits.splice(i, 1);
+    else if (v === 'Sans produit') a.produits = [v];          // « Sans produit » exclut les autres
+    else { a.produits = a.produits.filter(function (x) { return x !== 'Sans produit'; }); a.produits.push(v); }
+    partsEgales(); render();
+  },
+  prodOk: function () { if (S.add.produits.length) { S.add.prodOk = true; partsEgales(); render(); } },
+  resetProd: function () { S.add.prodOk = false; S.add.dest = null; render(); },
+  part: function (v) {
+    var a = S.add, x = v.split('||'), n = x[0], d = +x[1], ps = a.produits, i = ps.indexOf(n);
+    if (i < 0) return;
+    var j = ps.length === 2 ? 1 - i : (i === ps.length - 1 ? 0 : ps.length - 1); // l'autre produit compense
+    var nv = (a.parts[n] || 0) + d, nj = (a.parts[ps[j]] || 0) - d;
+    if (nv < 5 || nj < 5) return;
+    a.parts[n] = nv; a.parts[ps[j]] = nj; render();
+  },
+  op: function (v) { var p = v.split('||'); S.add.famille = p[0]; S.add.op = p[1]; S.add.dest = null; S.add.produits = []; S.add.parts = {}; S.add.prodOk = false; render(); },
+  resetOp: function () { S.add.op = null; S.add.famille = null; S.add.dest = null; S.add.produits = []; S.add.parts = {}; S.add.prodOk = false; render(); },
   dest: function (v) { S.add.dest = v; render(); },
+  resetDest: function () { S.add.dest = null; render(); },
   tracteur: function () { S.add.tracteur = !S.add.tracteur; render(); },
   dur: function (v) { var r = Math.round((dayTotal(S.day) - sumLines(S.day)) * 4) / 4; S.add.h = Math.max(0.25, Math.min(Math.max(r, 0.25), Math.round((S.add.h + (+v)) * 4) / 4)); render(); },
   durAll: function () { var r = Math.round((dayTotal(S.day) - sumLines(S.day)) * 4) / 4; if (r > 0) S.add.h = r; render(); },
   addLine: function () {
     if (!addReady()) return;
     var a = S.add, p = poleObj(a.pole);
-    S.day.lignes.push({ pole: a.pole, famille: p.mode === 'simple' ? '' : a.famille, produit: p.mode === 'produit' ? a.produit : '', op: p.mode === 'simple' ? a.pole : a.op, dest: a.dest || '', precision: a.precision.trim(), h: a.h, tracteur: a.pole === 'Production' && a.tracteur });
+    var ps = veutProduit() ? a.produits.map(function (n) { return { nom: n, pct: a.produits.length > 1 ? a.parts[n] : 100 }; }) : [];
+    S.day.lignes.push({ pole: a.pole, famille: p.mode === 'simple' ? '' : a.famille, produit: ps.length ? ps[0].nom : '', produits: ps, op: p.mode === 'simple' ? a.pole : a.op, dest: a.dest || '', precision: a.precision.trim(), h: a.h, tracteur: a.pole === 'Production' && a.tracteur });
     newAdd(a.pole); render();
   },
   delLine: function (v) { S.day.lignes.splice(+v, 1); newAdd(S.add ? S.add.pole : null); render(); },

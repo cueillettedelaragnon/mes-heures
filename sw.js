@@ -1,7 +1,7 @@
 /* Mes heures – service worker : garde l'écran de l'appli sur le téléphone.
    L'écran s'ouvre depuis la mémoire du téléphone, puis se met à jour en arrière-plan
    (la nouvelle version s'applique à l'ouverture suivante). Les données passent toujours par le serveur. */
-var CACHE = 'mes-heures-v1';
+var CACHE = 'mes-heures-v2';
 var FICHIERS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {
