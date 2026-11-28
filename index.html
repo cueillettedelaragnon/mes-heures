@@ -770,6 +770,7 @@ function vCompte() {
   h += '<div class="card"><h2>Changer mon code</h2><label class="field">Code actuel<input id="op1" type="password" inputmode="numeric" maxlength="6"></label>' +
     '<label class="field">Nouveau code (6 chiffres)<input id="op2" type="password" inputmode="numeric" maxlength="6"></label><button class="btn2" data-a="changePin">Enregistrer le nouveau code</button></div>';
   h += '<button class="btn3" data-a="logout">Se déconnecter de ce téléphone</button>';
+  h += '<div class="sub" style="text-align:center">Version de l’appli : ' + VERSION_APPLI + '</div>';
   return h + '</div>' + nav('compte');
 }
 
@@ -958,6 +959,7 @@ if (S.token) {
 } else { render(); }
 
 // Appli installée (GitHub Pages) : le service worker garde l'écran sur le téléphone pour un démarrage instantané
+var VERSION_APPLI = '28 novembre 2026 (intervention puis produits)';
 if (!DANS_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () {});
 }

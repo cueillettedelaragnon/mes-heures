@@ -1,11 +1,13 @@
-/* Mes heures – service worker : garde l'écran de l'appli sur le téléphone.
-   L'écran s'ouvre depuis la mémoire du téléphone, puis se met à jour en arrière-plan
-   (la nouvelle version s'applique à l'ouverture suivante). Les données passent toujours par le serveur. */
-var CACHE = 'mes-heures-v2';
+/* Mes heures – service worker.
+   L'écran de l'appli est toujours pris en ligne quand il y a du réseau (jamais une ancienne version) ;
+   la copie gardée sur le téléphone ne sert que sans réseau. Les données passent toujours par le serveur. */
+var CACHE = 'mes-heures-v3';
 var FICHIERS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FICHIERS); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return c.addAll(FICHIERS.map(function (f) { return new Request(f, { cache: 'reload' }); }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) {
@@ -15,14 +17,14 @@ self.addEventListener('activate', function (e) {
 self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return; // le serveur Google n'est pas concerné
-  var cle = req.mode === 'navigate' ? 'index.html' : req;
-  e.respondWith(caches.open(CACHE).then(function (c) {
-    return c.match(cle, { ignoreSearch: true }).then(function (enCache) {
-      var reseau = fetch(req).then(function (r) {
-        if (r && r.ok) c.put(cle, r.clone());
-        return r;
-      }).catch(function () { return enCache; });
-      return enCache || reseau;
-    });
-  }));
+  var page = req.mode === 'navigate' || /\/(index\.html)?$/.test(new URL(req.url).pathname);
+  if (page) {
+    // l'écran : réseau d'abord (sans cache du navigateur), copie locale seulement hors ligne
+    e.respondWith(fetch(req.url.split('?')[0], { cache: 'no-store' }).then(function (r) {
+      if (r && r.ok) { var c2 = r.clone(); caches.open(CACHE).then(function (c) { c.put('index.html', c2); }); }
+      return r;
+    }).catch(function () { return caches.match('index.html'); }));
+    return;
+  }
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (enCache) { return enCache || fetch(req); }));
 });
