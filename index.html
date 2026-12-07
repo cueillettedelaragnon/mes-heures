@@ -94,7 +94,7 @@
   .pbar { height: 8px; background: var(--soft); border-radius: 999px; }
   .pbar > div { height: 100%; background: var(--green); border-radius: 999px; }
   nav.bottom { position: fixed; left: 0; right: 0; bottom: 0; height: calc(72px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: #fff; border-top: 1px solid var(--line); display: flex; z-index: 5; }
-  nav.bottom button { flex: 1; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  nav.bottom button { flex: 1; min-width: 0; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
   nav.bottom button.on { color: var(--green); font-weight: 800; }
   #toast { position: fixed; left: 16px; right: 16px; bottom: 92px; max-width: 488px; margin: 0 auto; background: var(--ink); color: #fff; border-radius: 14px; padding: 14px 16px; font-size: 15px; font-weight: 600; display: none; z-index: 10; }
   #toast.err { background: var(--red-d); }
@@ -145,6 +145,7 @@ var I = {
   clock: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   cal: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   team: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.2 4.4 2 5 5"/></svg>',
+  chart: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   more: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-3.5 3.7-5.5 7-5.5s6 2 7 5.5"/></svg>',
   check: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>'
 };
@@ -296,6 +297,12 @@ function goSemaine(ws) {
   charge('sem_' + ws, function () { return api('getMyWeek', S.token, ws); }, function (w) { S.week = w; },
     function () { return S.view === 'semaine' && S.semMode === 'semaine' && (!S.week || S.week.ws === ws); });
 }
+function goAnalyse(qui) {
+  qui = qui || S.anQui || 'moi';
+  S.view = 'analyse'; S.anQui = qui; S.an = null;
+  charge('an_' + qui, function () { return api('getAnalyse', S.token, qui); }, function (r) { S.an = r; },
+    function () { return S.view === 'analyse' && S.anQui === qui; });
+}
 function goEquipe(ws) {
   ws = monday(ws || (S.team ? S.team.ws : S.today));
   S.view = 'equipe'; S.team = null;
@@ -387,8 +394,9 @@ function goSemaineLocal() { S.view = 'semaine'; S.loading = false; render(); }
 
 /* ===================== Écrans ===================== */
 function nav(cur) {
-  var b = [['jour', 'Ma journée', I.clock], ['semaine', 'Ma semaine', I.cal]];
+  var b = [['jour', 'Ma journée', I.clock], ['semaine', 'Semaine', I.cal]];
   b.push(['equipe', 'Équipe', I.team]);
+  b.push(['analyse', 'Analyse', I.chart]);
   b.push(['compte', S.me.gereProduits ? 'Plus' : 'Compte', I.more]);
   return '<nav class="bottom">' + b.map(function (x) {
     return '<button data-a="nav" data-v="' + x[0] + '" class="' + (cur === x[0] ? 'on' : '') + '">' + x[2] + x[1] + '</button>';
@@ -511,12 +519,15 @@ function addCard(reste) {
     if (!a.op) {
       var ops = opsFor(a.pole), fams = [];
       ops.forEach(function (o) { if (fams.indexOf(o.famille) < 0) fams.push(o.famille); });
-      h += '<span class="lab">' + (step++) + ' · Intervention</span>' + fams.map(function (f) {
+      // pôle sans tâches détaillées : la catégorie est la tâche, on montre une seule grille
+      var plat = fams.every(function (f) { var x = ops.filter(function (o) { return o.famille === f; }); return x.length === 1 && x[0].op === f; });
+      if (plat) h += '<span class="lab">' + (step++) + ' · Catégorie</span><div class="g2">' + ops.map(function (o) { return '<button class="tile" data-a="op" data-v="' + esc(o.famille + '||' + o.op) + '">' + esc(o.op) + '</button>'; }).join('') + '</div>';
+      else h += '<span class="lab">' + (step++) + ' · Intervention</span>' + fams.map(function (f) {
         return '<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:14px;font-weight:700">' + esc(f) + '</span><div class="g2">' +
           ops.filter(function (o) { return o.famille === f; }).map(function (o) { return '<button class="tile" data-a="op" data-v="' + esc(o.famille + '||' + o.op) + '">' + esc(o.op) + '</button>'; }).join('') + '</div></div>';
       }).join('');
     } else {
-      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">' + esc(a.famille) + '</div><b>' + esc(a.op) + '</b></div><button data-a="resetOp">Changer</button></div>';
+      h += '<div class="sum"><div><div class="lab" style="color:var(--green-d)">' + esc(a.famille === a.op ? a.pole : a.famille) + '</div><b>' + esc(a.op) + '</b></div><button data-a="resetOp">Changer</button></div>';
       step++;
     }
   }
@@ -652,11 +663,11 @@ function vEquipe() {
   h += weekNav('team', t.ws);
   var nbAl = 0; t.membres.forEach(function (m) { nbAl += m.alertes.length; });
   if (nbAl) h += '<div class="note bad">' + nbAl + ' alerte(s) cette semaine</div>';
-  if (!t.membres.length && S.me.manager) h += '<div class="note info">Personne à valider pour vous.</div>';
+  if (t.membres.length <= 1 && S.me.manager) h += '<div class="note info">Personne à valider pour vous.</div>';
   h += '<div style="display:flex;flex-direction:column;gap:8px">' + t.membres.map(function (m) {
     var st = m.statut === 'validée' ? '<span class="tag">Validée</span>' : m.statut === 'incomplète' ? '<span class="tag o">Incomplète</span>' : m.statut === 'en cours' ? '<span class="tag g">En cours</span>' : m.statut === 'vide' ? '<span class="tag g">Rien saisi</span>' : '<span class="tag b">À valider</span>';
     return '<button class="card" data-a="member" data-v="' + esc(m.emp.id) + '" style="text-align:left;border-width:2px;border-color:' + (m.alertes.some(function (a) { return a.niveau === 'alerte'; }) ? '#E9A792' : 'var(--line)') + '">' +
-      '<div class="row between"><div><div style="font-size:17px;font-weight:700">' + esc(m.emp.nom) + '</div><span class="tag ' + (/TESA/i.test(m.emp.contrat) ? 'b' : 'g') + '">' + esc(m.emp.contrat) + (m.emp.hebdo ? ' · ' + m.emp.hebdo + ' h' : '') + '</span></div>' +
+      '<div class="row between"><div><div style="font-size:17px;font-weight:700">' + esc(m.emp.nom) + (m.moi ? ' <span class="tag p">Moi</span>' : '') + '</div><span class="tag ' + (/TESA/i.test(m.emp.contrat) ? 'b' : 'g') + '">' + esc(m.emp.contrat) + (m.emp.hebdo ? ' · ' + m.emp.hebdo + ' h' : '') + '</span></div>' +
       '<div style="text-align:right"><div style="font-size:19px;font-weight:800">' + fmtH(m.trav) + (m.semaine && m.prevu ? '<span class="sub" style="font-size:13px;font-weight:600"> / ' + fmtH(m.prevu) + '</span>' : '') + '</div>' + st + '</div></div>' +
       soldesHtml(m.soldes) + m.alertes.map(function (a) { return '<div style="font-size:13px;font-weight:600;color:' + (a.niveau === 'alerte' ? 'var(--red-d)' : 'var(--orange-d)') + '">' + esc(a.texte) + '</div>'; }).join('') + '</button>';
   }).join('') + '</div>';
@@ -664,8 +675,53 @@ function vEquipe() {
   return h + '</div>' + nav('equipe');
 }
 
+/* Onglet Analyse : mes heures ou celles de l'équipe, semaine / mois / année en cours, comparées à la même période N-1,
+   par catégorie, tâche ou produit, pour un pôle ou tous. */
+function seg(action, cur, opts) {
+  return '<div class="seg" style="grid-template-columns:repeat(' + opts.length + ',1fr)">' + opts.map(function (o) { return '<button class="' + (cur === o[0] ? 'on' : '') + '" data-a="' + action + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>';
+}
+function evo(n, p) {
+  if (!p) return '<span class="sub" style="font-size:12px">—</span>';
+  var e = Math.round((n / p - 1) * 100), col = e > 5 ? 'var(--green)' : e < -5 ? 'var(--red-d)' : 'var(--muted)';
+  return '<span style="font-weight:800;color:' + col + '">' + (e > 0 ? '+' : '') + e + ' %</span>';
+}
+function vAnalyse() {
+  var h = '<div class="wrap"><div><div class="sub">Heures réalisées et année précédente</div><h1>Analyse</h1></div>';
+  h += seg('anQui', S.anQui || 'moi', [['moi', 'Mes heures'], ['equipe', 'Toute l’équipe']]);
+  var A = S.an;
+  if (S.loading || !A) { if (!A && !S.loading) goAnalyse(); return h + '<div class="spin">Chargement…</div></div>' + nav('analyse'); }
+  var per = S.anPer || 'mois', k = { semaine: 0, mois: 2, annee: 4 }[per], P = A.periodes[per];
+  h += seg('anPer', per, [['semaine', 'Semaine'], ['mois', 'Mois'], ['annee', 'Année']]);
+  var noms = A.poles.map(function (p) { return p.nom; });
+  var pole = noms.indexOf(S.anPole) >= 0 ? S.anPole : 'Tous';
+  if (noms.length > 1) h += '<div class="wrapchips">' + noms.map(function (n) { return '<button class="chip' + (n === pole ? ' on' : '') + '" data-a="anPole" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
+  var p = A.poles.filter(function (x) { return x.nom === pole; })[0];
+  if (!p) return h + '<div class="note info">Aucune heure enregistrée pour l’instant.</div></div>' + nav('analyse');
+  var n = p.total[k], n1 = p.total[k + 1];
+  h += '<div class="card" style="gap:4px"><span class="lab">' + esc(P.lib) + ' · à ce jour</span>' +
+    '<div class="row between" style="align-items:flex-end"><span style="font-size:32px;font-weight:800">' + fmtH(n) + '</span><span style="font-size:20px">' + evo(n, n1) + '</span></div>' +
+    '<span class="sub" style="font-size:14px">' + esc(P.lib1) + ' : <b>' + fmtH(n1) + '</b>' + (P.estime ? ' (estimé, anciens registres mensuels)' : '') + '</span></div>';
+  var axes = [['cat', 'Catégorie'], ['tache', 'Tâche']];
+  if (pole === 'Production' || pole === 'Tous') axes.push(['produit', 'Produit']);
+  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : 'cat';
+  h += seg('anAxe', axe, axes);
+  var L = p[axe].filter(function (l) { return l[k + 1] || l[k + 2]; });
+  var max = L.reduce(function (m, l) { return Math.max(m, l[k + 1], l[k + 2]); }, 0) || 1;
+  if (!L.length) h += '<div class="note info">Aucune heure sur cette période.</div>';
+  else h += '<div class="card" style="gap:12px">' + L.slice(0, 40).map(function (l) {
+    var lab = pole !== 'Tous' && axe === 'tache' ? l[0].replace(/^[^·]*·\s*/, '') : l[0];
+    return '<div style="display:flex;flex-direction:column;gap:4px"><div class="row between" style="gap:8px"><span style="font-weight:700;font-size:15px">' + esc(lab) + '</span>' +
+      '<span style="white-space:nowrap"><b>' + fmtH(l[k + 1]) + '</b> ' + evo(l[k + 1], l[k + 2]) + '</span></div>' +
+      '<div style="height:8px;border-radius:4px;background:var(--green);width:' + Math.max(1, l[k + 1] / max * 100) + '%"></div>' +
+      '<div style="height:5px;border-radius:3px;background:#C9D1CC;width:' + Math.max(l[k + 2] ? 1 : 0, l[k + 2] / max * 100) + '%"></div>' +
+      '<span class="sub" style="font-size:12px">N-1 : ' + fmtH(l[k + 2]) + '</span></div>';
+  }).join('') + '</div>';
+  h += '<div class="sub" style="font-size:12px">Barre verte : période en cours · barre grise : même période l’année précédente. Les chiffres vont jusqu’à aujourd’hui.</div>';
+  return h + '</div>' + nav('analyse');
+}
+
 var POLE_COL = { 'Production': '#008300', 'Magasin': '#2a78d6', 'Événementiel': '#eb6834', 'Direction': '#1baf7a',
-  'Bistrot': '#eda100', 'Communication': '#e87ba4', 'Animation': '#6250d6' };
+  'Bistrot': '#eda100', 'Restauration': '#eda100', 'Communication': '#e87ba4', 'Animation': '#6250d6', 'Administration': '#8C7A4B' };
 var POLE_AUTRES = ['#e34948', '#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#6250d6', '#008300'];
 function poleCol(p) {
   if (POLE_COL[p]) return POLE_COL[p];
@@ -799,6 +855,7 @@ function render() {
   else if (v === 'semaine') h = vSemaine();
   else if (v === 'equipe') h = vEquipe();
   else if (v === 'membre') h = vMembre();
+  else if (v === 'analyse') h = vAnalyse();
   else if (v === 'compte') h = vCompte();
   else if (v === 'produits') h = vProduits();
   if (S.modal) h += S.modal;
@@ -819,6 +876,7 @@ var A = {
     if (v === 'jour') goJour(S.today);
     else if (v === 'semaine') goSemaine(S.today);
     else if (v === 'equipe') goEquipe();
+    else if (v === 'analyse') goAnalyse();
     else { S.view = v; render(); }
     window.scrollTo(0, 0);
   },
@@ -870,6 +928,10 @@ var A = {
   semMode: function (v) { if (v === 'mois') goMois(); else goSemaine(S.week ? S.week.ws : null); },
   openDay: function (v) { goJour(v); },
   team: function (v) { S.teamDay = null; goEquipe(v); },
+  anQui: function (v) { goAnalyse(v); },
+  anPer: function (v) { S.anPer = v; render(); },
+  anPole: function (v) { S.anPole = v; render(); },
+  anAxe: function (v) { S.anAxe = v; render(); },
   teamDay: function (v) { S.teamDay = (v === '' || S.teamDay === +v) ? null : +v; render(); },
   teamPole: function (v) { S.teamPole = S.teamPole === v ? null : v; render(); },
   teamAll: function (v) { S.teamAll = S.teamAll === v ? null : v; render(); },
@@ -959,7 +1021,7 @@ if (S.token) {
 } else { render(); }
 
 // Appli installée (GitHub Pages) : le service worker garde l'écran sur le téléphone pour un démarrage instantané
-var VERSION_APPLI = '28 novembre 2026 (intervention puis produits)';
+var VERSION_APPLI = '7 décembre 2026 (nouvelle arborescence, onglet Analyse)';
 if (!DANS_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () {});
 }
