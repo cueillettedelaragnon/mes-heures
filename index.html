@@ -19,6 +19,8 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; font-size: 16px; }
   body { padding-bottom: 84px; }
+  .wrap.large { max-width: 1240px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
   .wrap { max-width: 520px; margin: 0 auto; padding: 18px 16px 24px; display: flex; flex-direction: column; gap: 14px; }
   h1 { margin: 0; font-size: 27px; font-weight: 800; letter-spacing: -0.02em; }
   h2 { margin: 0; font-size: 17px; font-weight: 700; }
@@ -248,6 +250,7 @@ function setSession(b) {
   if (b.dayDate && !modifie && (S.view === 'login' || (S.view === 'jour' && S.date === b.dayDate && !S.corr))) { S.view = 'jour'; S.date = b.dayDate; S.corr = null; S.add = null; poserJour(b.dayDate, b.day, null); }
   else if (S.view === 'login') goJour(S.today);
   else render();
+  if (/tableau/.test(location.hash) && S.view === 'jour') goAnalyse('equipe');
   flush();
 }
 function goJour(date, corr) {
@@ -686,6 +689,7 @@ function evo(n, p) {
   return '<span style="font-weight:800;color:' + col + '">' + (e > 0 ? '+' : '') + e + ' %</span>';
 }
 function vAnalyse() {
+  if (window.innerWidth >= 900) return vAnalyseLarge();
   var h = '<div class="wrap"><div><div class="sub">Heures réalisées et année précédente</div><h1>Analyse</h1></div>';
   h += seg('anQui', S.anQui || 'moi', [['moi', 'Mes heures'], ['equipe', 'Toute l’équipe']]);
   var A = S.an;
@@ -717,6 +721,62 @@ function vAnalyse() {
       '<span class="sub" style="font-size:12px">N-1 : ' + fmtH(l[k + 2]) + '</span></div>';
   }).join('') + '</div>';
   h += '<div class="sub" style="font-size:12px">Barre verte : période en cours · barre grise : même période l’année précédente. Les chiffres vont jusqu’à aujourd’hui.</div>';
+  return h + '</div>' + nav('analyse');
+}
+
+/* Tableau de bord sur ordinateur (écran large) : les 3 périodes côte à côte, avec camembert et détail. */
+var PAL = ['#2F6B3F', '#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#6250d6', '#8C7A4B'];
+function camembert(items, tot, centre, sous) {
+  var R = 96, r = 58, c = 110, a0 = -Math.PI / 2, out = '';
+  function pt(rad, a) { return (c + rad * Math.cos(a)).toFixed(2) + ' ' + (c + rad * Math.sin(a)).toFixed(2); }
+  items.forEach(function (it) {
+    var f = it.h / (tot || 1); if (f <= 0) return;
+    var a1 = a0 + f * 2 * Math.PI, big = (a1 - a0) > Math.PI ? 1 : 0, d;
+    if (f >= 0.9999) d = 'M ' + pt(R, a0) + ' A ' + R + ' ' + R + ' 0 1 1 ' + pt(R, a0 + Math.PI) + ' A ' + R + ' ' + R + ' 0 1 1 ' + pt(R, a0) + ' M ' + pt(r, a0) + ' A ' + r + ' ' + r + ' 0 1 0 ' + pt(r, a0 + Math.PI) + ' A ' + r + ' ' + r + ' 0 1 0 ' + pt(r, a0) + ' Z';
+    else d = 'M ' + pt(R, a0) + ' A ' + R + ' ' + R + ' 0 ' + big + ' 1 ' + pt(R, a1) + ' L ' + pt(r, a1) + ' A ' + r + ' ' + r + ' 0 ' + big + ' 0 ' + pt(r, a0) + ' Z';
+    out += '<path d="' + d + '" fill="' + it.col + '" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>' + esc(it.label) + ' : ' + fmtH(it.h) + ' (' + Math.round(f * 100) + ' %)</title></path>';
+    a0 = a1;
+  });
+  return '<svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label="Répartition des heures" style="display:block;margin:0 auto">' + out +
+    '<text x="110" y="108" text-anchor="middle" style="font-size:22px;font-weight:800;fill:var(--ink)">' + centre + '</text>' +
+    '<text x="110" y="130" text-anchor="middle" style="font-size:13px;fill:var(--muted)">' + sous + '</text></svg>';
+}
+function vAnalyseLarge() {
+  var h = '<div class="wrap large"><div class="row between" style="flex-wrap:wrap;gap:12px"><div><div class="sub">Heures réalisées et même période l’année précédente</div><h1>Tableau de bord</h1></div>' +
+    '<div style="min-width:360px">' + seg('anQui', S.anQui || 'moi', [['moi', 'Mes heures'], ['equipe', 'Toute l’équipe']]) + '</div></div>';
+  var A = S.an;
+  if (S.loading || !A) { if (!A && !S.loading) goAnalyse(); return h + '<div class="spin">Chargement…</div></div>' + nav('analyse'); }
+  var noms = A.poles.map(function (p) { return p.nom; });
+  var pole = noms.indexOf(S.anPole) >= 0 ? S.anPole : 'Tous';
+  var axes = [['cat', 'Catégorie'], ['tache', 'Tâche']];
+  if (pole === 'Production' || pole === 'Tous') axes.push(['produit', 'Produit']);
+  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : 'cat';
+  h += '<div class="row between" style="flex-wrap:wrap;gap:12px"><div class="wrapchips">' + noms.map(function (n) { return '<button class="chip' + (n === pole ? ' on' : '') + '" data-a="anPole" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>' +
+    '<div style="min-width:420px">' + seg('anAxe', axe, axes) + '</div></div>';
+  var p = A.poles.filter(function (x) { return x.nom === pole; })[0];
+  if (!p) return h + '<div class="note info">Aucune heure enregistrée pour l’instant.</div></div>' + nav('analyse');
+  // une couleur par libellé, fixée par le classement de l'année : la même catégorie garde sa couleur d'une carte à l'autre
+  var couleur = {};
+  p[axe].slice().sort(function (x, y) { return y[5] - x[5]; }).slice(0, 7).forEach(function (l, i) { couleur[l[0]] = PAL[i]; });
+  h += '<div class="grid3">' + ['semaine', 'mois', 'annee'].map(function (per) {
+    var k = { semaine: 0, mois: 2, annee: 4 }[per], P = A.periodes[per], n = p.total[k], n1 = p.total[k + 1];
+    var L = p[axe].filter(function (l) { return l[k + 1] > 0; }).sort(function (a, b) { return b[k + 1] - a[k + 1]; });
+    var dans = L.filter(function (l) { return couleur[l[0]]; }), hors = L.filter(function (l) { return !couleur[l[0]]; });
+    var top = dans.map(function (l) { return { label: pole !== 'Tous' && axe === 'tache' ? l[0].replace(/^[^·]*·\s*/, '') : l[0], h: l[k + 1], h1: l[k + 2], col: couleur[l[0]] }; });
+    var reste = hors.reduce(function (s, l) { return s + l[k + 1]; }, 0), reste1 = hors.reduce(function (s, l) { return s + l[k + 2]; }, 0);
+    if (reste > 0) top.push({ label: 'Autres', h: reste, h1: reste1, col: '#A7B3AC' });
+    var c = '<div class="card" style="gap:10px"><span class="lab">' + esc(P.lib) + ' · à ce jour</span>' +
+      '<div class="row between" style="align-items:flex-end"><span style="font-size:30px;font-weight:800">' + fmtH(n) + '</span><span style="font-size:19px">' + evo(n, n1) + '</span></div>' +
+      '<span class="sub" style="font-size:13px">' + esc(P.lib1) + ' : <b>' + fmtH(n1) + '</b>' + (P.estime ? ' (estimé)' : '') + '</span>';
+    if (!top.length) return c + '<div class="note info">Aucune heure sur cette période.</div></div>';
+    c += camembert(top, n, fmtH(n), 'en cours');
+    c += '<div style="display:flex;flex-direction:column;gap:6px">' + top.map(function (it) {
+      return '<div class="row between" style="gap:8px;font-size:14px"><span class="row" style="gap:8px;min-width:0"><span style="flex:none;width:12px;height:12px;border-radius:3px;background:' + it.col + '"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.label) + '</span></span>' +
+        '<span style="white-space:nowrap"><b>' + fmtH(it.h) + '</b> <span class="sub" style="font-size:12px">' + Math.round(it.h / (n || 1) * 100) + ' %</span> ' + evo(it.h, it.h1) + '</span></div>';
+    }).join('') + '</div>';
+    return c + '</div>';
+  }).join('') + '</div>';
+  h += '<div class="sub" style="font-size:12px">Chaque carte va jusqu’à aujourd’hui. L’évolution compare à la même période de l’année précédente ; avant l’appli, l’année précédente vient des anciens registres mensuels (estimation au prorata des jours).</div>';
   return h + '</div>' + nav('analyse');
 }
 
@@ -1021,7 +1081,9 @@ if (S.token) {
 } else { render(); }
 
 // Appli installée (GitHub Pages) : le service worker garde l'écran sur le téléphone pour un démarrage instantané
-var VERSION_APPLI = '7 décembre 2026 (nouvelle arborescence, onglet Analyse)';
+var VERSION_APPLI = '7 décembre 2026 (tableau de bord sur ordinateur)';
+var largeur = window.innerWidth >= 900;
+window.addEventListener('resize', function () { var l = window.innerWidth >= 900; if (l !== largeur) { largeur = l; if (S.view === 'analyse') render(); } });
 if (!DANS_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () {});
 }
