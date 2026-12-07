@@ -302,9 +302,19 @@ function goSemaine(ws) {
 }
 function goAnalyse(qui) {
   qui = qui || S.anQui || 'moi';
-  S.view = 'analyse'; S.anQui = qui; S.an = null;
-  charge('an_' + qui, function () { return api('getAnalyse', S.token, qui); }, function (r) { S.an = r; },
-    function () { return S.view === 'analyse' && S.anQui === qui; });
+  var off = S.anOff = S.anOff || { semaine: 0, mois: 0, annee: 0 }, cle = qui + '_' + off.semaine + '_' + off.mois + '_' + off.annee;
+  S.view = 'analyse'; S.anQui = qui; S.an = null; S.anCle = cle;
+  charge('an_' + cle, function () { return api('getAnalyse', S.token, qui, { semaine: off.semaine, mois: off.mois, annee: off.annee }); }, function (r) { S.an = r; },
+    function () { return S.view === 'analyse' && S.anCle === cle; });
+}
+/* Flèches pour passer d'une semaine, d'un mois ou d'une année à l'autre */
+function navPeriode(per, P, avant) {
+  var o = (S.anOff || {})[per] || 0;
+  return '<div class="row between" style="gap:8px">' +
+    '<button class="icon" style="width:40px;height:40px" aria-label="Période précédente" data-a="anNav" data-v="' + per + ':-1">' + I.left + '</button>' +
+    '<div style="display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0"><span class="lab">' + esc(P.lib) + (avant || '') + (P.encours === false ? '' : ' · à ce jour') + '</span>' +
+    (o ? '<button data-a="anNav" data-v="' + per + ':0" style="border:0;background:none;color:var(--green-d);font:inherit;font-size:12px;font-weight:700;padding:2px">Revenir à aujourd’hui</button>' : '') + '</div>' +
+    '<button class="icon" style="width:40px;height:40px" aria-label="Période suivante" data-a="anNav" data-v="' + per + ':1"' + (o ? '' : ' disabled') + '>' + I.right + '</button></div>';
 }
 function goEquipe(ws) {
   ws = monday(ws || (S.team ? S.team.ws : S.today));
@@ -688,6 +698,27 @@ function evo(n, p) {
   var e = Math.round((n / p - 1) * 100), col = e > 5 ? 'var(--green)' : e < -5 ? 'var(--red-d)' : 'var(--muted)';
   return '<span style="font-weight:800;color:' + col + '">' + (e > 0 ? '+' : '') + e + ' %</span>';
 }
+/* Lignes à afficher : « Tous » -> par pôle (un clic ouvre le pôle) ; une catégorie choisie -> ses tâches. */
+function axesAnalyse(pole) {
+  var ax = pole === 'Tous' ? [['pole', 'Pôle'], ['cat', 'Catégorie']] : [['cat', 'Catégorie']];
+  ax.push(['tache', 'Tâche']);
+  if (pole === 'Production' || pole === 'Tous') ax.push(['produit', 'Produit']);
+  return ax;
+}
+function lignesAnalyse(A, p, pole, axe) {
+  if (axe === 'pole') return { rows: A.poles.filter(function (x) { return x.nom !== 'Tous'; }).map(function (x) { return [x.nom].concat(x.total); }), clic: 'anPole' };
+  if (axe === 'cat' && S.anCat) {
+    var c = S.anCat, rows = p.tache.filter(function (l) { return l[0] === c || l[0].indexOf(c + ' · ') === 0; })
+      .map(function (l) { return [l[0] === c ? c : l[0].slice(c.length + 3)].concat(l.slice(1)); });
+    var tot = [0, 0, 0, 0, 0, 0]; rows.forEach(function (l) { for (var i = 0; i < 6; i++) tot[i] += l[i + 1]; });
+    return { rows: rows, clic: null, cat: c, total: tot };
+  }
+  if (axe === 'tache' && pole !== 'Tous') return { rows: p.tache.map(function (l) { return [l[0].replace(/^[^·]*·\s*/, '')].concat(l.slice(1)); }), clic: null };
+  return { rows: p[axe], clic: axe === 'cat' ? 'anCat' : null };
+}
+function enteteCat(X) {
+  return X.cat ? '<div class="row" style="gap:8px"><button class="btn3" data-a="anCat" data-v="">← Toutes les catégories</button><b style="font-size:16px">' + esc(X.cat) + ' : tâches</b></div>' : '';
+}
 function vAnalyse() {
   if (window.innerWidth >= 900) return vAnalyseLarge();
   var h = '<div class="wrap"><div><div class="sub">Heures réalisées et année précédente</div><h1>Analyse</h1></div>';
@@ -701,26 +732,27 @@ function vAnalyse() {
   if (noms.length > 1) h += '<div class="wrapchips">' + noms.map(function (n) { return '<button class="chip' + (n === pole ? ' on' : '') + '" data-a="anPole" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
   var p = A.poles.filter(function (x) { return x.nom === pole; })[0];
   if (!p) return h + '<div class="note info">Aucune heure enregistrée pour l’instant.</div></div>' + nav('analyse');
-  var n = p.total[k], n1 = p.total[k + 1];
-  h += '<div class="card" style="gap:4px"><span class="lab">' + esc(P.lib) + ' · à ce jour</span>' +
+  var axes = axesAnalyse(pole);
+  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : axes[0][0];
+  var X = lignesAnalyse(A, p, pole, axe), T = X.total || p.total;
+  var n = T[k], n1 = T[k + 1];
+  h += '<div class="card" style="gap:4px">' + navPeriode(per, P, X.cat ? ' · ' + esc(X.cat) : '') +
     '<div class="row between" style="align-items:flex-end"><span style="font-size:32px;font-weight:800">' + fmtH(n) + '</span><span style="font-size:20px">' + evo(n, n1) + '</span></div>' +
     '<span class="sub" style="font-size:14px">' + esc(P.lib1) + ' : <b>' + fmtH(n1) + '</b>' + (P.estime ? ' (estimé, anciens registres mensuels)' : '') + '</span></div>';
-  var axes = [['cat', 'Catégorie'], ['tache', 'Tâche']];
-  if (pole === 'Production' || pole === 'Tous') axes.push(['produit', 'Produit']);
-  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : 'cat';
   h += seg('anAxe', axe, axes);
-  var L = p[axe].filter(function (l) { return l[k + 1] || l[k + 2]; });
+  h += enteteCat(X);
+  var L = X.rows.filter(function (l) { return l[k + 1] || l[k + 2]; }).sort(function (a, b) { return b[k + 1] - a[k + 1]; });
   var max = L.reduce(function (m, l) { return Math.max(m, l[k + 1], l[k + 2]); }, 0) || 1;
   if (!L.length) h += '<div class="note info">Aucune heure sur cette période.</div>';
   else h += '<div class="card" style="gap:12px">' + L.slice(0, 40).map(function (l) {
-    var lab = pole !== 'Tous' && axe === 'tache' ? l[0].replace(/^[^·]*·\s*/, '') : l[0];
-    return '<div style="display:flex;flex-direction:column;gap:4px"><div class="row between" style="gap:8px"><span style="font-weight:700;font-size:15px">' + esc(lab) + '</span>' +
+    var lab = l[0], ouvre = X.clic ? ' data-a="' + X.clic + '" data-v="' + esc(l[0]) + '" role="button" style="display:flex;flex-direction:column;gap:4px;cursor:pointer"' : ' style="display:flex;flex-direction:column;gap:4px"';
+    return '<div' + ouvre + '><div class="row between" style="gap:8px"><span style="font-weight:700;font-size:15px">' + esc(lab) + (X.clic ? ' <span class="sub" style="font-size:12px">›</span>' : '') + '</span>' +
       '<span style="white-space:nowrap"><b>' + fmtH(l[k + 1]) + '</b> ' + evo(l[k + 1], l[k + 2]) + '</span></div>' +
       '<div style="height:8px;border-radius:4px;background:var(--green);width:' + Math.max(1, l[k + 1] / max * 100) + '%"></div>' +
       '<div style="height:5px;border-radius:3px;background:#C9D1CC;width:' + Math.max(l[k + 2] ? 1 : 0, l[k + 2] / max * 100) + '%"></div>' +
       '<span class="sub" style="font-size:12px">N-1 : ' + fmtH(l[k + 2]) + '</span></div>';
   }).join('') + '</div>';
-  h += '<div class="sub" style="font-size:12px">Barre verte : période en cours · barre grise : même période l’année précédente. Les chiffres vont jusqu’à aujourd’hui.</div>';
+  h += '<div class="sub" style="font-size:12px">Barre verte : période choisie · barre grise : même période l’année précédente. Les flèches changent de période ; la période en cours va jusqu’à aujourd’hui.</div>';
   return h + '</div>' + nav('analyse');
 }
 
@@ -734,7 +766,7 @@ function camembert(items, tot, centre, sous) {
     var a1 = a0 + f * 2 * Math.PI, big = (a1 - a0) > Math.PI ? 1 : 0, d;
     if (f >= 0.9999) d = 'M ' + pt(R, a0) + ' A ' + R + ' ' + R + ' 0 1 1 ' + pt(R, a0 + Math.PI) + ' A ' + R + ' ' + R + ' 0 1 1 ' + pt(R, a0) + ' M ' + pt(r, a0) + ' A ' + r + ' ' + r + ' 0 1 0 ' + pt(r, a0 + Math.PI) + ' A ' + r + ' ' + r + ' 0 1 0 ' + pt(r, a0) + ' Z';
     else d = 'M ' + pt(R, a0) + ' A ' + R + ' ' + R + ' 0 ' + big + ' 1 ' + pt(R, a1) + ' L ' + pt(r, a1) + ' A ' + r + ' ' + r + ' 0 ' + big + ' 0 ' + pt(r, a0) + ' Z';
-    out += '<path d="' + d + '" fill="' + it.col + '" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>' + esc(it.label) + ' : ' + fmtH(it.h) + ' (' + Math.round(f * 100) + ' %)</title></path>';
+    out += '<path d="' + d + '" fill="' + it.col + '" fill-rule="evenodd" stroke="#fff" stroke-width="2"' + (it.clic ? ' data-a="' + it.clic + '" data-v="' + esc(it.label) + '" style="cursor:pointer"' : '') + '><title>' + esc(it.label) + ' : ' + fmtH(it.h) + ' (' + Math.round(f * 100) + ' %)</title></path>';
     a0 = a1;
   });
   return '<svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label="Répartition des heures" style="display:block;margin:0 auto">' + out +
@@ -748,35 +780,38 @@ function vAnalyseLarge() {
   if (S.loading || !A) { if (!A && !S.loading) goAnalyse(); return h + '<div class="spin">Chargement…</div></div>' + nav('analyse'); }
   var noms = A.poles.map(function (p) { return p.nom; });
   var pole = noms.indexOf(S.anPole) >= 0 ? S.anPole : 'Tous';
-  var axes = [['cat', 'Catégorie'], ['tache', 'Tâche']];
-  if (pole === 'Production' || pole === 'Tous') axes.push(['produit', 'Produit']);
-  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : 'cat';
+  var axes = axesAnalyse(pole);
+  var axe = axes.some(function (a) { return a[0] === S.anAxe; }) ? S.anAxe : axes[0][0];
   h += '<div class="row between" style="flex-wrap:wrap;gap:12px"><div class="wrapchips">' + noms.map(function (n) { return '<button class="chip' + (n === pole ? ' on' : '') + '" data-a="anPole" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>' +
     '<div style="min-width:420px">' + seg('anAxe', axe, axes) + '</div></div>';
   var p = A.poles.filter(function (x) { return x.nom === pole; })[0];
   if (!p) return h + '<div class="note info">Aucune heure enregistrée pour l’instant.</div></div>' + nav('analyse');
+  var X = lignesAnalyse(A, p, pole, axe);
+  h += enteteCat(X);
+  if (X.clic) h += '<div class="sub" style="font-size:13px">Cliquez sur ' + (X.clic === 'anPole' ? 'un pôle' : 'une catégorie') + ' dans une légende pour voir son détail.</div>';
   // une couleur par libellé, fixée par le classement de l'année : la même catégorie garde sa couleur d'une carte à l'autre
   var couleur = {};
-  p[axe].slice().sort(function (x, y) { return y[5] - x[5]; }).slice(0, 7).forEach(function (l, i) { couleur[l[0]] = PAL[i]; });
+  X.rows.slice().sort(function (x, y) { return y[5] - x[5]; }).slice(0, 7).forEach(function (l, i) { couleur[l[0]] = X.clic === 'anPole' ? poleCol(l[0]) : PAL[i]; });
   h += '<div class="grid3">' + ['semaine', 'mois', 'annee'].map(function (per) {
-    var k = { semaine: 0, mois: 2, annee: 4 }[per], P = A.periodes[per], n = p.total[k], n1 = p.total[k + 1];
-    var L = p[axe].filter(function (l) { return l[k + 1] > 0; }).sort(function (a, b) { return b[k + 1] - a[k + 1]; });
+    var T = X.total || p.total, k = { semaine: 0, mois: 2, annee: 4 }[per], P = A.periodes[per], n = T[k], n1 = T[k + 1];
+    var L = X.rows.filter(function (l) { return l[k + 1] > 0; }).sort(function (a, b) { return b[k + 1] - a[k + 1]; });
     var dans = L.filter(function (l) { return couleur[l[0]]; }), hors = L.filter(function (l) { return !couleur[l[0]]; });
-    var top = dans.map(function (l) { return { label: pole !== 'Tous' && axe === 'tache' ? l[0].replace(/^[^·]*·\s*/, '') : l[0], h: l[k + 1], h1: l[k + 2], col: couleur[l[0]] }; });
+    var top = dans.map(function (l) { return { label: l[0], h: l[k + 1], h1: l[k + 2], col: couleur[l[0]], clic: X.clic }; });
     var reste = hors.reduce(function (s, l) { return s + l[k + 1]; }, 0), reste1 = hors.reduce(function (s, l) { return s + l[k + 2]; }, 0);
     if (reste > 0) top.push({ label: 'Autres', h: reste, h1: reste1, col: '#A7B3AC' });
-    var c = '<div class="card" style="gap:10px"><span class="lab">' + esc(P.lib) + ' · à ce jour</span>' +
+    var c = '<div class="card" style="gap:10px">' + navPeriode(per, P) +
       '<div class="row between" style="align-items:flex-end"><span style="font-size:30px;font-weight:800">' + fmtH(n) + '</span><span style="font-size:19px">' + evo(n, n1) + '</span></div>' +
       '<span class="sub" style="font-size:13px">' + esc(P.lib1) + ' : <b>' + fmtH(n1) + '</b>' + (P.estime ? ' (estimé)' : '') + '</span>';
     if (!top.length) return c + '<div class="note info">Aucune heure sur cette période.</div></div>';
-    c += camembert(top, n, fmtH(n), 'en cours');
+    c += camembert(top, n, fmtH(n), P.encours === false ? 'heures' : 'à ce jour');
     c += '<div style="display:flex;flex-direction:column;gap:6px">' + top.map(function (it) {
-      return '<div class="row between" style="gap:8px;font-size:14px"><span class="row" style="gap:8px;min-width:0"><span style="flex:none;width:12px;height:12px;border-radius:3px;background:' + it.col + '"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.label) + '</span></span>' +
+      var at = it.clic ? ' data-a="' + it.clic + '" data-v="' + esc(it.label) + '" role="button" style="gap:8px;font-size:14px;cursor:pointer"' : ' style="gap:8px;font-size:14px"';
+      return '<div class="row between"' + at + '><span class="row" style="gap:8px;min-width:0"><span style="flex:none;width:12px;height:12px;border-radius:3px;background:' + it.col + '"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.label) + '</span></span>' +
         '<span style="white-space:nowrap"><b>' + fmtH(it.h) + '</b> <span class="sub" style="font-size:12px">' + Math.round(it.h / (n || 1) * 100) + ' %</span> ' + evo(it.h, it.h1) + '</span></div>';
     }).join('') + '</div>';
     return c + '</div>';
   }).join('') + '</div>';
-  h += '<div class="sub" style="font-size:12px">Chaque carte va jusqu’à aujourd’hui. L’évolution compare à la même période de l’année précédente ; avant l’appli, l’année précédente vient des anciens registres mensuels (estimation au prorata des jours).</div>';
+  h += '<div class="sub" style="font-size:12px">Les flèches de chaque carte changent de semaine, de mois ou d’année ; la période en cours va jusqu’à aujourd’hui. L’évolution compare à la même période de l’année précédente ; avant l’appli, l’année précédente vient des anciens registres mensuels (estimation au prorata des jours).</div>';
   return h + '</div>' + nav('analyse');
 }
 
@@ -990,8 +1025,13 @@ var A = {
   team: function (v) { S.teamDay = null; goEquipe(v); },
   anQui: function (v) { goAnalyse(v); },
   anPer: function (v) { S.anPer = v; render(); },
-  anPole: function (v) { S.anPole = v; render(); },
-  anAxe: function (v) { S.anAxe = v; render(); },
+  anNav: function (v) {
+    var z = String(v).split(':'), per = z[0], d = +z[1], o = S.anOff = S.anOff || { semaine: 0, mois: 0, annee: 0 };
+    o[per] = d === 0 ? 0 : Math.min(0, (o[per] || 0) + d); goAnalyse();
+  },
+  anPole: function (v) { S.anPole = v; S.anCat = null; if (S.anAxe === 'pole') S.anAxe = 'cat'; render(); window.scrollTo(0, 0); },
+  anAxe: function (v) { S.anAxe = v; S.anCat = null; render(); },
+  anCat: function (v) { S.anCat = v || null; render(); },
   teamDay: function (v) { S.teamDay = (v === '' || S.teamDay === +v) ? null : +v; render(); },
   teamPole: function (v) { S.teamPole = S.teamPole === v ? null : v; render(); },
   teamAll: function (v) { S.teamAll = S.teamAll === v ? null : v; render(); },
@@ -1081,7 +1121,7 @@ if (S.token) {
 } else { render(); }
 
 // Appli installée (GitHub Pages) : le service worker garde l'écran sur le téléphone pour un démarrage instantané
-var VERSION_APPLI = '7 décembre 2026 (tableau de bord sur ordinateur)';
+var VERSION_APPLI = '7 décembre 2026 (flèches de période, Direction dans Administration)';
 var largeur = window.innerWidth >= 900;
 window.addEventListener('resize', function () { var l = window.innerWidth >= 900; if (l !== largeur) { largeur = l; if (S.view === 'analyse') render(); } });
 if (!DANS_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') {
